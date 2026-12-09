@@ -249,6 +249,8 @@ input[type=text],select{border:1px solid var(--line);border-radius:5px;padding:5
 .lk .g2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
 .lk .f-lbl{width:100%;margin-top:6px;font-size:12px!important}
 .f-note{width:100%;margin-top:6px;font-size:12px!important;color:#555}
+textarea.f-note{display:block;border:1px solid var(--line);border-radius:5px;padding:5px 7px;font-family:var(--font);background:#fff;min-width:0;resize:none;overflow:hidden;line-height:1.5;box-sizing:border-box}
+textarea.f-note:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 .petrow select{flex:1}
 .empty{font-size:12px;color:var(--muted);padding:8px;text-align:center;border:1px dashed var(--line);border-radius:6px}
 .toolbar{position:sticky;top:0;z-index:4;background:rgba(247,245,241,.94);backdrop-filter:blur(4px);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -755,6 +757,10 @@ function seniority(p){                 // 數字越大代表越年長
   return ageMode()==='age' ? n : -toWestern(raw);
 }
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+/* 註記可換行：每一行畫成一個獨立文字物件，SVG／PNG／PPTX／Word 都不用另外處理 */
+const noteLines=n=>String(n??'').split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+const NOTE_LH=()=>10.5*FS()*1.4;
+function growNote(el){ el.style.height='auto'; el.style.height=(el.scrollHeight+2)+'px'; }
 
 function setMode(m){
   state.mode=m;
@@ -815,8 +821,8 @@ function syncUI(){
         onchange="snapshot();P('${p.id}').ill=this.checked;render()"> 身障／慢性病</label>
       <label class="chk" style="margin-left:8px"><input type="checkbox" ${p.unknownId?'checked':''}
         onchange="snapshot();P('${p.id}').unknownId=this.checked;render()"> 身分不詳（虛線框）</label>
-      <input type="text" class="f-note" placeholder="註記（例：冠心病、失智、住院中）" value="${esc(p.note||'')}"
-             onfocus="snapshot()" oninput="P('${p.id}').note=this.value;render()">
+      <textarea class="f-note" rows="${noteLines(p.note).length||1}" placeholder="註記（例：冠心病、失智、住院中）按 Enter 可換行"
+             onfocus="snapshot();growNote(this)" oninput="P('${p.id}').note=this.value;growNote(this);render()">${esc(p.note||'')}</textarea>
       ${p.gender==='pet'?`<div class="petrow">飼主／同住者
         <select onchange="snapshot();P('${p.id}').owner=this.value;autoLayout()">
           <option value="" ${!p.owner?'selected':''}>— 選成員 —</option>
@@ -1596,7 +1602,9 @@ function computeGeno(){
   Object.values(order).forEach(list=>list.forEach((id,i)=>{
     const p=P(id); if(p.x===null) p.x=i*GEN.SLOT;
   }));
-  ps.forEach(p=>{ if(!p.pinned) p.y=p.gen*GEN.GENH+GEN.MARGIN+GEN.NH/2; });
+  const noteExtra={}; ps.forEach(p=>{ const n=noteLines(p.note).length; if(n>2) noteExtra[p.gen]=Math.max(noteExtra[p.gen]||0,(n-2)*NOTE_LH()); });
+  const genPush=g=>{ let s=0; for(const k in noteExtra) if(+k<g) s+=noteExtra[k]; return s; };
+  ps.forEach(p=>{ if(!p.pinned) p.y=p.gen*GEN.GENH+GEN.MARGIN+GEN.NH/2+genPush(p.gen); });
 
   const maxGen=Math.max(...ps.map(p=>p.gen));
   if(fresh) for(let pass=0;pass<5;pass++){
@@ -1626,7 +1634,7 @@ function computeGeno(){
     if(Math.abs(sh)>0.5) ps.forEach(p=>p.x+=sh);
   }
   const w=Math.max(...ps.map(p=>p.x))+GEN.MARGIN+GEN.NW/2;
-  const h=Math.max(...ps.map(p=>p.y))+GEN.MARGIN+GEN.NH;
+  const h=Math.max(...ps.map(p=>p.y+Math.max(0,noteLines(p.note).length-2)*NOTE_LH()))+GEN.MARGIN+GEN.NH;
   return {w:Math.max(w,420),h:Math.max(h,320)};
 }
 
@@ -2016,7 +2024,7 @@ function buildGenogram(){
     }
     const hasName=!!(p.name&&p.name.trim());
     if(hasName) text({cx:p.x,cy:p.y+hh+16*FS(),w:GEN.SLOT,t:p.name.trim(),size:13*FS(),bold:p.index,abs:true});
-    if(p.note) text({cx:p.x,cy:p.y+hh+(hasName?30*FS()+4*(FS()-1)*5:16*FS()),w:GEN.SLOT,t:p.note,size:10.5*FS(),color:GREY,abs:true});
+    noteLines(p.note).forEach((t,i)=>text({cx:p.x,cy:p.y+hh+(hasName?30*FS()+4*(FS()-1)*5:16*FS())+i*NOTE_LH(),w:GEN.SLOT,t,size:10.5*FS(),color:GREY,abs:true}));
   });
   return size;
 }
@@ -2820,6 +2828,9 @@ function techInfo(){
    每次更新：在 UPDATES 最前面加一筆（date 就是版本號）。
    開啟網頁時，若這一版還沒按「這一版不再提醒」就跳出；每次有新版本都會再跳，沒有永久關閉。第一次來的人不跳（沒有舊版可比較）。 */
 const UPDATES=[
+  {date:'2026-12-09',items:[
+    '成員的「註記」可以換行了：在註記欄按 Enter 換行，圖上會逐行顯示，下載的圖檔與 PPT 也一樣。',
+    '註記超過兩行時，下一代會自動往下讓位，不會壓到連線。']},
   {date:'2026-11-12',items:[
     '自由網絡圖的連線對象可選「整個家戶（同住）」：線停在「生活圈」同住成員的外圍，不會連到單一個人。',
     '家戶範圍優先取名稱含「同住」的生活圈；沒有設生活圈時用案主＋配偶＋子女，只有案主一人時會提示。',
