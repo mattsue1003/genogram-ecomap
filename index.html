@@ -618,7 +618,7 @@ details.help .body b{color:var(--ink)}
         <h2>外部系統</h2>
         <div id="sysList"></div>
         <button class="btn sm" onclick="addSystem()">＋ 新增系統</button>
-        <p class="hint">線粗＝連結強度，虛線＝薄弱，鋸齒＝壓力／衝突，箭頭＝資源流向。</p>
+        <p class="hint" id="sysHint">線粗＝連結強度，虛線＝薄弱，鋸齒＝壓力／衝突，箭頭＝資源流向。</p>
       </div>
       <div class="sec" id="secLinks">
         <h2>連線（自由網絡圖）</h2>
@@ -975,7 +975,7 @@ function syncUI(){
                oninput="S('${s.id}').label=this.value;growNote(this);render()">${esc(s.label)}</textarea>
         <button class="del" onclick="del(state.eco.systems,'${s.id}')">✕</button>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      ${ecoMode==='network'?'':`<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
         <select onchange="S('${s.id}').strength=this.value;render()">
           <option value="strong" ${s.strength==='strong'?'selected':''}>連結：強</option>
           <option value="normal" ${s.strength==='normal'?'selected':''}>連結：一般</option>
@@ -990,7 +990,7 @@ function syncUI(){
         </select>
       </div>
       <label class="chk" style="margin-top:6px"><input type="checkbox" ${s.stress?'checked':''}
-        onchange="snapshot();S('${s.id}').stress=this.checked;render()"> 此連結帶來壓力／衝突</label>
+        onchange="snapshot();S('${s.id}').stress=this.checked;render()"> 此連結帶來壓力／衝突</label>`}
       ${ecoMode==='simple'?simpleTargetPick(s):''}
       ${ecoMode==='full'?`<div class="pick">
         <span class="lbl">連到（不選＝連到整個家庭）</span>
@@ -2119,6 +2119,9 @@ function setEcoMode(m){
   const sl=document.getElementById('secLinks'); if(sl) sl.style.display = m==='network'?'':'none';
   const gl=document.getElementById('secGenoLink'); if(gl) gl.style.display = m==='simple'?'':'none';
   const si=document.getElementById('secInner'); if(si) si.style.display = m==='simple'?'':'none';   // 完整／網絡模式親屬已在圖上，不再重複列為系統
+  const sh=document.getElementById('sysHint'); if(sh) sh.textContent = m==='network'
+    ? '自由網絡圖的線在下方「連線」設定：每條線各自選線型、箭頭與線上文字。'
+    : '線粗＝連結強度，虛線＝薄弱，鋸齒＝壓力／衝突，箭頭＝資源流向。';
   const hint=document.getElementById('ecoModeHint');
   if(hint) hint.innerHTML = m==='network'
     ? '「自由網絡圖」：人與單位都可自由拖曳擺放，任兩者之間都能拉線、寫事件，適合保護性個案這類多單位、多事件的情境。'
