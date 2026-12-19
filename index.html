@@ -650,10 +650,11 @@ details.help .body b{color:var(--ink)}
       <button class="btn sm" id="btnUndo" onclick="doUndo()" title="復原（Ctrl+Z）" disabled>↶ 復原</button>
       <button class="btn sm" id="btnRedo" onclick="doRedo()" title="把剛才的復原再做回來（Ctrl+Shift+Z）" disabled>↷ 取消復原</button>
       <span class="tdiv"></span>
-      <button class="btn sm" onclick="autoLayout()">重新自動排版</button>
+      <button class="btn sm" onclick="autoLayout()" title="清掉手動擺放的位置，全部重新排列（可按復原）">重新自動排版</button>
+      <span id="layoutState" style="display:none;font-size:11.5px;color:#0d6b6e;background:#e3f1f0;border-radius:10px;padding:2px 9px;white-space:nowrap" title="你拖過成員的位置，所以之後新增成員、畫線、改排序都不會動到已經擺好的人。要重排請按「重新自動排版」。">📌 位置已鎖定</span>
       <button class="btn sm mob-only" onclick="toggleTbMore()">⚙ 設定</button>
       <div class="tb-more" id="tbMore">
-      <label class="chk"><input type="checkbox" id="optSort" checked onchange="autoLayout()"> 長幼排序</label>
+      <label class="chk"><input type="checkbox" id="optSort" checked onchange="snapshot();relayout(true)"> 長幼排序</label>
       <label class="chk"><input type="checkbox" id="optLegend" onchange="render()"> 附圖例</label>
       <label class="chk"><input type="checkbox" id="optColor" onchange="render()"> 彩色標示</label>
       <label class="chk"><input type="checkbox" id="optAlpha" onchange="render()"> 透明背景</label>
@@ -662,7 +663,7 @@ details.help .body b{color:var(--ink)}
         <option value="birth">年齡欄：出生年（民國）</option>
         <option value="birthAge">年齡欄：填民國出生年、顯示歲數</option>
       </select>
-      <select id="optFont" onchange="snapshot();autoLayout()" style="font-size:12px;padding:3px 5px" title="圖上文字大小（下載的檔案也會套用）">
+      <select id="optFont" onchange="snapshot();relayout()" style="font-size:12px;padding:3px 5px" title="圖上文字大小（下載的檔案也會套用）">
         <option value="1">字體：標準</option>
         <option value="1.2">字體：大</option>
         <option value="1.4">字體：特大</option>
@@ -843,6 +844,66 @@ function autoLayout(){
   state.eco.systems.forEach(s=>{s.x=null;s.y=null;s.pinned=false;});
   syncUI();
 }
+/* 手動擺放：只要拖過任何一位成員，之後所有人的位置都鎖住，只有按「重新自動排版」才會重排 */
+const isManualLayout=()=>state.geno.persons.some(p=>p.pinned);
+/* 資料變動後的排版：手動擺放中 → 位置全部保留；沒拖過 → 照舊自動排 */
+function relayout(hint){
+  if(isManualLayout()){ if(hint) toast('位置是手動擺放的，不會自動重排；要套用請按「重新自動排版」'); }
+  else state.geno.persons.forEach(p=>{p.x=null;p.y=null;});
+  syncUI();
+}
+/* 手動擺放時，新成員放在親屬旁邊的空位，不動到已經擺好的人 */
+function placeNewManual(){
+  const ps=state.geno.persons, us=state.geno.unions;
+  const ok=p=>!!p&&p.x!=null&&p.y!=null;
+  const todo=ps.filter(p=>!ok(p)); if(!todo.length) return;
+  const SL=GEN.SLOT, GH=GEN.GENH;
+  const free=(x,y,me)=>!ps.some(q=>q!==me&&ok(q)&&Math.abs(q.x-x)<SL*0.8&&Math.abs(q.y-y)<GEN.NH*0.9);
+  const put=(p,x,y,dir)=>{ let n=0; while(!free(x,y,p)&&n++<80) x+=dir*SL; p.x=Math.round(x); p.y=Math.round(y); p.pinned=true; };
+  const tryPlace=p=>{
+    /* 飼主旁 */
+    if(p.gender==='pet'&&ok(P(p.owner))){ const o=P(p.owner); put(p,o.x+SL,o.y,1); return true; }
+    /* 配偶旁：男左女右，那一側有人就放另一側 */
+    const su=us.find(u=>(u.a===p.id&&ok(P(u.b)))||(u.b===p.id&&ok(P(u.a))));
+    if(su){ const sp=P(su.a===p.id?su.b:su.a);
+      let dir=(p.gender==='male'&&sp.gender!=='male')?-1:1;
+      const exes=us.filter(u=>u!==su&&(u.a===sp.id||u.b===sp.id)).map(u=>P(u.a===sp.id?u.b:u.a)).filter(ok);
+      if(exes.length){ const L=exes.some(q=>q.x<sp.x), R=exes.some(q=>q.x>=sp.x);     // 已有其他伴侶 → 放在另一側，不要夾在兩人中間
+        if(R&&!L) dir=-1; else if(L&&!R) dir=1; }
+      else if(!free(sp.x+dir*SL,sp.y,p)&&free(sp.x-dir*SL,sp.y,p)) dir=-dir;
+      put(p,sp.x+dir*SL,sp.y,dir); return true; }
+    /* 父母下方：有手足就排在最右邊那位的右側 */
+    const cu=us.find(u=>u.children.some(c=>c.id===p.id));
+    if(cu){ const pa=[P(cu.a),P(cu.b)].filter(ok);
+      if(pa.length){
+        const sibs=cu.children.map(c=>P(c.id)).filter(q=>q!==p&&ok(q));
+        if(sibs.length){ const r=sibs.reduce((m,q)=>q.x>m.x?q:m); put(p,r.x+SL,r.y,1); }
+        else put(p,pa.reduce((t,q)=>t+q.x,0)/pa.length, Math.max(...pa.map(q=>q.y+extraBelow(q)))+GH, 1);
+        return true; } }
+    /* 子女上方 */
+    const pu=us.find(u=>(u.a===p.id||u.b===p.id)&&u.children.some(c=>ok(P(c.id))));
+    if(pu){ const ks=pu.children.map(c=>P(c.id)).filter(ok), xs=ks.map(k=>k.x);
+      const other=P(pu.a===p.id?pu.b:pu.a);
+      const dir=(p.gender!=='male'&&other&&other.gender==='male')?1:-1;
+      put(p,(Math.min(...xs)+Math.max(...xs))/2+dir*SL/2, Math.min(...ks.map(k=>k.y))-GH, dir); return true; }
+    return false;
+  };
+  for(let guard=0; guard<400 && todo.some(p=>!ok(p)); guard++){
+    let did=false;
+    todo.forEach(p=>{ if(!ok(p)&&tryPlace(p)) did=true; });
+    if(!did){                                   // 沒有任何已擺好的親屬 → 放在最上面那一列的最右邊
+      const p=todo.find(q=>!ok(q)), done=ps.filter(ok);
+      if(!done.length){ put(p,GEN.MARGIN+GEN.NW/2,GEN.MARGIN+GEN.NH/2,1); continue; }
+      const top=Math.min(...done.map(q=>q.y)), row=done.filter(q=>Math.abs(q.y-top)<GEN.NH);
+      put(p,Math.max(...row.map(q=>q.x))+SL,top,1);
+    }
+  }
+  /* 新成員超出左／上邊界 → 整張圖一起平移（相對位置不變） */
+  const minX=GEN.MARGIN+GEN.NW/2, minY=GEN.MARGIN+GEN.NH/2;
+  const dx=Math.max(0,minX-Math.min(...ps.map(q=>q.x))), dy=Math.max(0,minY-Math.min(...ps.map(q=>q.y)));
+  if(dx||dy){ ps.forEach(q=>{q.x+=dx;q.y+=dy;});
+    state.geno.circles.forEach(c=>{ if(c.manual) c.manual=c.manual.map(pt=>[pt[0]+dx,pt[1]+dy]); }); }
+}
 
 /* ===================== 表單 ===================== */
 const opts=(sel,allowPet=false)=>`<option value="" disabled ${!P(sel)?'selected':''}>— 選成員 —</option>`+
@@ -885,7 +946,7 @@ function syncUI(){
       <textarea class="f-note" rows="${noteLines(p.note).length||1}" placeholder="註記（例：冠心病、失智、住院中）按 Enter 可換行"
              onfocus="snapshot();growNote(this)" oninput="P('${p.id}').note=this.value;growNote(this);render()">${esc(p.note||'')}</textarea>
       ${p.gender==='pet'?`<div class="petrow">飼主／同住者
-        <select onchange="snapshot();P('${p.id}').owner=this.value;autoLayout()">
+        <select onchange="snapshot();P('${p.id}').owner=this.value;relayout()">
           <option value="" ${!p.owner?'selected':''}>— 選成員 —</option>
           ${state.geno.persons.filter(q=>q.id!==p.id&&q.gender!=='pet').map(q=>`<option value="${q.id}" ${p.owner===q.id?'selected':''}>${esc(label(q))}</option>`).join('')}
         </select></div>`:''}
@@ -1056,7 +1117,7 @@ function toggleKid(uid_,pid){
   snapshot();
   const u=U(uid_), i=u.children.findIndex(c=>c.id===pid);
   i>-1 ? u.children.splice(i,1) : u.children.push({id:pid,link:'birth',twin:false});
-  autoLayout();
+  relayout();
 }
 function toggleMember(cid,pid){
   snapshot();
@@ -1064,13 +1125,13 @@ function toggleMember(cid,pid){
   i>-1 ? c.members.splice(i,1) : c.members.push(pid);
   syncUI();
 }
-function autoSort(){ optSort.checked ? autoLayout() : render(); }
+function autoSort(){ optSort.checked ? relayout() : render(); }
 function movePerson(i,dir){
   const a=state.geno.persons, j=i+dir;
   if(j<0||j>=a.length) return;
   snapshot();
   [a[i],a[j]]=[a[j],a[i]];
-  if(!optSort.checked){ autoLayout(); } else { syncUI(); }
+  if(!optSort.checked){ relayout(true); } else { syncUI(); }
 }
 const secState={mem:true,uni:true,tie:true,cir:true};   // true=展開
 function toggleSec(k){
@@ -1380,7 +1441,7 @@ function applyParse(fresh=true){
         anchor.children.push({id:kid.id,link:/領養|收養/.test(parseResult.raw||'')?'adopted':/寄養|安置/.test(parseResult.raw||'')?'foster':'birth',twin:false});
     });
   }
-  autoLayout(); syncUI(); render();
+  snapshot(); relayout(); render();
   setEditMode('matrix');
   offerUndo(`已套用：成員 ${state.geno.persons.length}、關係已填入`);
 }
@@ -1572,8 +1633,9 @@ function setChild(childId,parentId){
   let u=state.geno.unions.find(x=>x.a===parentId||x.b===parentId);
   if(!u){ toast(`請先設定 ${label(P(parentId))} 的婚姻／伴侶關係，才能加子女`); return; }
   if(childId===u.a||childId===u.b){ toast('配偶不能同時是子女'); return; }
+  snapshot();
   if(!u.children.some(c=>c.id===childId)) u.children.push({id:childId,link:'birth',twin:false});
-  closePop(); buildMatrix(); autoLayout(); render();
+  closePop(); buildMatrix(); relayout(); render();
 }
 /* 檢視縮放（純視覺，不影響匯出尺寸） */
 let zoom=1;
@@ -1629,9 +1691,12 @@ function computeGeno(){
     u.children.forEach(c=>{ if(gen[c.id]!==undefined) gen[c.id]=Math.max(gen[c.id],g+1); });
   });
   ps.forEach(p=>{ if(p.gender==='pet' && p.owner && P(p.owner)) gen[p.id]=gen[p.owner]||0; });
+  const manual=isManualLayout();
+  if(manual) ps.forEach(p=>{ if(p.x!=null&&p.y!=null) p.pinned=true; });   // 手動擺放中：已經有位置的人一律不動
   ps.forEach(p=>{ const g=gen[p.id]||0;
     if(p.gen!==g && !p.pinned){ p.x=null; p.y=null; }
     p.gen=g; });
+  if(manual) placeNewManual();
 
   const childOf={}; us.forEach(u=>u.children.forEach(c=>childOf[c.id]=u));
   const seen=new Set(), order={};
@@ -2620,6 +2685,7 @@ function nudgeLabels(){
 }
 function render(){
   applyScales();
+  { const ls=document.getElementById('layoutState'); if(ls) ls.style.display=isManualLayout()?'':'none'; }
   clearD();
   SIZE = state.mode==='genogram' ? buildGenogram()
        : (ecoMode==='full' ? buildEcomapFull() : ecoMode==='network' ? buildEcomapNetwork() : buildEcomap());
@@ -3374,6 +3440,10 @@ function techInfo(){
    每次更新：在 UPDATES 最前面加一筆（date 就是版本號）。
    開啟網頁時，若這一版還沒按「這一版不再提醒」就跳出；每次有新版本都會再跳，沒有永久關閉。第一次來的人不跳（沒有舊版可比較）。 */
 const UPDATES=[
+  {date:'2026-12-20',items:[
+    '修正：拖過成員位置之後，新增成員、勾選子女、畫線、切換排序或字體，都不會再把整張圖重新排版。',
+    '拖過位置後，工具列會出現「📌 位置已鎖定」；新成員會自動放在配偶、父母或子女旁邊的空位。要全部重排請按「重新自動排版」（可復原）。',
+    '自由網絡圖的外部系統卡片只保留名稱，線的設定集中在「連線」。']},
   {date:'2026-12-19',items:[
     '圖的上方新增「圖例工具」：點 □ ○ △ ◇ 就直接插入成員，不用先到左邊按新增。',
     '畫線也能用點的：先點圖例裡的線（結婚、離婚、親生、衝突…），再依序點圖上的兩位成員。',
@@ -3757,7 +3827,7 @@ function switchAgeMode(next){
   }
   curAgeMode=next;
   optAge.value=next;
-  syncUI(); if(optSort.checked) autoLayout();
+  syncUI(); if(optSort.checked) relayout();
 }
 
 /* ---- 手機版：標題選單 / 工具列設定 / 編輯與畫布切換 ---- */
